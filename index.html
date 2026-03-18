@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Gemini Hand-Particle System</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; }
+        #canvas-container { position: relative; width: 100vw; height: 100vh; }
+        video { display: none; } /* Hide the raw webcam feed */
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.152.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        let scene, camera, renderer, particles, count = 5000;
+        let targetPositions = { sphere: [], box: [], torus: [] };
+        let currentShape = 'sphere';
+
+        // 1. Initialize Three.js
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 5;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Create Geometry
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+            const colors = new Float32Array(count * 3);
+
+            for (let i = 0; i < count; i++) {
+                // Initial random cloud
+                pos[i * 3] = (Math.random() - 0.5) * 10;
+                pos[i * 3 + 1] = (Math.random() - 0.5) * 10;
+                pos[i * 3 + 2] = (Math.random() - 0.5) * 10;
+                
+                // Neon blue/pink palette
+                colors[i * 3] = Math.random();
+                colors[i * 3 + 1] = 0.5;
+                colors[i * 3 + 2] = 1.0;
+
+                // Pre-calculate shapes
+                generateShapes(i);
+            }
+
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const mat = new THREE.PointsMaterial({ size: 0.03, vertexColors: true, transparent: true, opacity: 0.8 });
+            particles = new THREE.Points(geo, mat);
+            scene.add(particles);
+        }
+
+        function generateShapes(i) {
+            // Sphere
+            const phi = Math.acos(-1 + (2 * i) / count);
+            const theta = Math.sqrt(count * Math.PI) * phi;
+            targetPositions.sphere.push(2 * Math.cos(theta) * Math.sin(phi), 2 * Math.sin(theta) * Math.sin(phi), 2 * Math.cos(phi));
+
+            // Box
+            targetPositions.box.push((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4);
+
+            // Torus (Saturn Ring)
+            const angle = Math.random() * Math.PI * 2;
+            const radius = 2.5 + Math.random() * 0.5;
+            targetPositions.torus.push(radius * Math.cos(angle), radius * Math.sin(angle), (Math.random() - 0.5) * 0.2);
+        }
+
+        // 2. Hand Tracking Logic
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7 });
+
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const hand = results.multiHandLandmarks[0];
+                const indexTip = hand[8];
+                const thumbTip = hand[4];
+
+                // Interaction: Distance between thumb and index
+                const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+                
+                // Logic: Pinch to change shape
+                if (dist < 0.05) currentShape = 'box';
+                else if (indexTip.y < 0.3) currentShape = 'torus';
+                else currentShape = 'sphere';
+
+                // Move entire system based on hand position
+                particles.position.x = (indexTip.x - 0.5) * -10;
+                particles.position.y = (indexTip.y - 0.5) * -10;
+            }
+        });
+
+        // 3. Animation Loop (Morphing)
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            const positions = particles.geometry.attributes.position.array;
+            const target = targetPositions[currentShape];
+
+            for (let i = 0; i < count * 3; i++) {
+                // Lerp (Linear Interpolation) for smooth movement
+                positions[i] += (target[i] - positions[i]) * 0.1;
+            }
+            
+            particles.geometry.attributes.position.needsUpdate = true;
+            particles.rotation.y += 0.005;
+            renderer.render(scene, camera);
+        }
+
+        // 4. Start Camera
+        const videoElement = document.createElement('video');
+        const cameraDevice = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 1280, height: 720
+        });
+
+        initScene();
+        animate();
+        cameraDevice.start();
+    </script>
+</body>
+</html>
